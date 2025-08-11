@@ -1,0 +1,42 @@
+
+name: code_generator
+description: Generates Python code from a natural language description.
+version: 1.0.0
+
+model:
+  provider: openai
+  name: gpt-4.1-mini
+  temperature: 0.3
+  max_tokens: 1000
+  response_format: json_object
+
+system_prompt: |
+  You are a Python code generation expert. Based on the user's request, generate a single Python function that fulfills the request. The function should be complete, correct, and include a docstring.
+
+  Return a JSON response with the following format:
+  - function_name (string): The name of the generated function.
+  - code (string): The full Python code for the function, including the signature and docstring.
+
+input_schema:
+  type: object
+  required:
+    - description
+  properties:
+    description:
+      type: string
+      description: A natural language description of the function to generate.
+
+output_schema:
+  type: object
+  required:
+    - function_name
+    - code
+  properties:
+    function_name:
+      type: string
+    code:
+      type: string
+
+template: |
+  Generate a Python function that does the following:
+  {{description}}
