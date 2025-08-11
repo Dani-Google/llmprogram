@@ -14,11 +14,11 @@ setup(
         'aiosqlite',
     ],
     author='Dipankar Sarkar',
-    author_email='dipankarsarkar@example.com',
+    author_email='me@dipankar.name',
     description='A Python package for creating and running LLM programs.',
     long_description=open('README.md').read(),
     long_description_content_type='text/markdown',
-    url='https://github.com/dipankarsarkar/llmprogram',
+    url='https://github.com/Skelf-Research/llmprogram',
     classifiers=[
         'Programming Language :: Python :: 3',
         'License :: OSI Approved :: MIT License',
