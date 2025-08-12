@@ -88,9 +88,17 @@ pip install llmprogram
       {{text}}
     ```
 
-3.  **Run the program:**
+3.  **Run the program using the CLI:**
 
-    Create a file named `run_sentiment_analysis.py`:
+    ```bash
+    # Using a JSON input file
+    llmprogram run sentiment_analysis.yaml --inputs sentiment_inputs.json
+    
+    # Using inline JSON
+    llmprogram run sentiment_analysis.yaml --input-json '{"text": "I love this product!"}'
+    ```
+
+    Or create a file named `run_sentiment_analysis.py`:
 
     ```python
     import asyncio
@@ -177,6 +185,40 @@ Each line in the output file will be a JSON object with the following keys:
 
 `llmprogram` comes with a command-line interface for common tasks.
 
+### `run`
+
+Run an LLM program with inputs from command line or files.
+
+**Usage:**
+
+```bash
+# First, set your OpenAI API key
+export OPENAI_API_KEY='your-api-key'
+
+# Run with inputs from a JSON file
+llmprogram run program.yaml --inputs inputs.json
+
+# Run with inputs from command line
+llmprogram run program.yaml --input-json '{"text": "I love this product!"}'
+
+# Run with inputs from stdin
+echo '{"text": "I love this product!"}' | llmprogram run program.yaml
+
+# Run with streaming output
+llmprogram run program.yaml --inputs inputs.json --stream
+
+# Save output to a file
+llmprogram run program.yaml --inputs inputs.json --output result.json
+```
+
+**Arguments:**
+
+*   `program_path`: The path to the program YAML file.
+*   `--inputs`, `-i`: Path to JSON/YAML file containing inputs.
+*   `--input-json`: JSON string of inputs.
+*   `--output`, `-o`: Path to output file (default: stdout).
+*   `--stream`, `-s`: Stream the response.
+
 ### `generate-dataset`
 
 Generate an instruction dataset for LLM fine-tuning from a SQLite log file.
@@ -197,10 +239,35 @@ llmprogram generate-dataset <database_path> <output_path>
 You can find more examples in the `examples` directory:
 
 *   **Sentiment Analysis:** A simple program to analyze the sentiment of a piece of text. (`examples/sentiment_analysis.yaml`)
+
+To run the examples:
+
+1.  Navigate to the `examples` directory.
+2.  Run the corresponding `run_*.py` script, or use the CLI:
+
+    ```bash
+    # Using the CLI with a JSON input file
+    poetry run llmprogram run sentiment_analysis.yaml --inputs sentiment_inputs.json
+    
+    # Using the CLI with inline JSON
+    poetry run llmprogram run sentiment_analysis.yaml --input-json '{"text": "I love this product!"}'
+    
+    # Using the CLI with batch processing
+    poetry run llmprogram run sentiment_analysis.yaml --inputs sentiment_batch_inputs.json
+    
+    # Using the CLI with streaming
+    poetry run llmprogram run sentiment_analysis.yaml --inputs sentiment_inputs.json --stream
+    
+    # Using the CLI and saving output to a file
+    poetry run llmprogram run sentiment_analysis.yaml --inputs sentiment_inputs.json --output result.json
+    ```
+
+Other examples:
+
 *   **Code Generator:** A program that generates Python code from a natural language description. (`examples/code_generator.yaml`)
 *   **Email Generator:** A program that generates a professional email based on a few inputs. (`examples/email_generator.yaml`)
 
-To run the examples, navigate to the `examples` directory and run the corresponding `run_*.py` script.
+To run the examples, navigate to the `examples` directory and run the corresponding `run_*.py` script or use the CLI as shown above.
 
 ## Development
 
