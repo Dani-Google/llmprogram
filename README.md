@@ -22,6 +22,7 @@ There are many libraries and frameworks available for working with LLMs. Here’
 *   **Extensible with Tools:** Extend the functionality of your programs by adding custom tools (functions) that the LLM can call.
 *   **Batch Processing:** Process multiple inputs in parallel for improved performance.
 *   **CLI for Dataset Generation:** A command-line interface to generate instruction datasets for LLM fine-tuning from your logged data.
+*   **Web Service:** Expose your programs as REST API endpoints with automatic OpenAPI documentation.
 
 ## Getting Started
 
@@ -234,6 +235,73 @@ llmprogram generate-dataset <database_path> <output_path>
 *   `database_path`: The path to the SQLite database file.
 *   `output_path`: The path to write the generated dataset to.
 
+## Web Service
+
+`llmprogram` includes a built-in web service that exposes your LLM programs as REST API endpoints with automatic OpenAPI documentation.
+
+### Running the Web Service
+
+To run the web service, use the `llmprogram-web` command:
+
+```bash
+# Run the web service with default settings (examples directory, localhost:8000)
+llmprogram-web
+
+# Run the web service with custom directory
+llmprogram-web --directory /path/to/your/programs
+
+# Run the web service on a different host/port
+llmprogram-web --host 0.0.0.0 --port 8080
+
+# Run with auto-reload for development
+llmprogram-web --reload
+```
+
+### API Endpoints
+
+The web service automatically generates REST endpoints for each YAML file in your programs directory:
+
+*   `GET /` - Root endpoint with API information
+*   `GET /programs` - List all available programs
+*   `GET /programs/{program_name}` - Get detailed information about a specific program
+*   `POST /programs/{program_name}/run` - Run a specific program
+
+For each program, the service generates:
+1. A POST endpoint at `/programs/{program_name}/run`
+2. Automatic request/response validation based on the program's input/output schemas
+3. Full OpenAPI documentation at `/docs` and `/redoc`
+4. OpenAPI specification at `/openapi.json`
+
+### Example Usage
+
+After starting the web service, you can interact with it using curl or any HTTP client:
+
+```bash
+# List available programs
+curl http://localhost:8000/programs
+
+# Get information about a specific program
+curl http://localhost:8000/programs/sentiment_analysis
+
+# Run a program
+curl -X POST http://localhost:8000/programs/sentiment_analysis/run \
+  -H "Content-Type: application/json" \
+  -d '{"inputs": {"text": "I love this product!"}}'
+```
+
+### OpenAPI Documentation
+
+The web service automatically generates comprehensive OpenAPI documentation:
+* Interactive API documentation: http://localhost:8000/docs
+* ReDoc documentation: http://localhost:8000/redoc
+* Raw OpenAPI JSON specification: http://localhost:8000/openapi.json
+
+The generated OpenAPI specification includes:
+* Endpoint definitions for each program
+* Request/response schemas based on your program's input/output schemas
+* Example requests and responses
+* Detailed descriptions from your program's metadata
+
 ## Examples
 
 You can find more examples in the `examples` directory:
@@ -260,6 +328,18 @@ To run the examples:
     
     # Using the CLI and saving output to a file
     poetry run llmprogram run sentiment_analysis.yaml --inputs sentiment_inputs.json --output result.json
+    ```
+
+3.  Or run the web service:
+
+    ```bash
+    # Run the web service
+    poetry run llmprogram-web --directory examples
+    
+    # Then interact with it using curl or any HTTP client
+    curl -X POST http://localhost:8000/programs/sentiment_analysis/run \
+      -H "Content-Type: application/json" \
+      -d '{"inputs": {"text": "I love this product!"}}'
     ```
 
 Other examples:
