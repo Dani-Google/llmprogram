@@ -20,6 +20,8 @@ import uuid
 from contextlib import asynccontextmanager
 import aiosqlite
 
+from llmprogram.analytics import get_analytics_engine
+
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -366,6 +368,25 @@ class LLMProgram:
                         response_metadata={'cache_hit': True, 'cache_source': 'local'},
                         execution_time=execution_time
                     )
+                    
+                    # Track analytics for cache hit
+                    analytics_engine = await get_analytics_engine()
+                    program_name = Path(self.program_path).stem
+                    await analytics_engine.track_llm_call(
+                        program_name=program_name,
+                        model_name=self.config['model']['name'],
+                        execution_time_ms=int(execution_time * 1000),
+                        cache_hit=True,
+                        user_id="unknown"
+                    )
+                    await analytics_engine.track_program_usage(
+                        program_name=program_name,
+                        execution_time_ms=int(execution_time * 1000),
+                        success=True,
+                        user_id="unknown",
+                        input_params=kwargs
+                    )
+                    
                     return result
             
             # Check Redis cache if enabled
@@ -388,6 +409,25 @@ class LLMProgram:
                         response_metadata={'cache_hit': True, 'cache_source': 'redis'},
                         execution_time=execution_time
                     )
+                    
+                    # Track analytics for cache hit
+                    analytics_engine = await get_analytics_engine()
+                    program_name = Path(self.program_path).stem
+                    await analytics_engine.track_llm_call(
+                        program_name=program_name,
+                        model_name=self.config['model']['name'],
+                        execution_time_ms=int(execution_time * 1000),
+                        cache_hit=True,
+                        user_id="unknown"
+                    )
+                    await analytics_engine.track_program_usage(
+                        program_name=program_name,
+                        execution_time_ms=int(execution_time * 1000),
+                        success=True,
+                        user_id="unknown",
+                        input_params=kwargs
+                    )
+                    
                     return cached_response
             
             # Prepare messages and tools for API call
@@ -467,6 +507,49 @@ class LLMProgram:
             execution_time = time.time() - start_time
             self._update_metrics(response, execution_time)
             
+            # Track analytics
+            analytics_engine = await get_analytics_engine()
+            program_name = Path(self.program_path).stem
+            
+            # Track program usage
+            await analytics_engine.track_program_usage(
+                program_name=program_name,
+                execution_time_ms=int(execution_time * 1000),
+                success=True,
+                user_id="unknown",  # This could be customized
+                input_params=kwargs
+            )
+            
+            # Track LLM call and token usage if available
+            if hasattr(response, 'usage'):
+                await analytics_engine.track_llm_call(
+                    program_name=program_name,
+                    model_name=self.config['model']['name'],
+                    prompt_tokens=response.usage.prompt_tokens,
+                    completion_tokens=response.usage.completion_tokens,
+                    total_tokens=response.usage.total_tokens,
+                    execution_time_ms=int(execution_time * 1000),
+                    cache_hit=False,  # This is a new call, not a cache hit
+                    user_id="unknown"
+                )
+                
+                # Calculate cost estimate (simplified)
+                # GPT-4 pricing as of 2023: $0.03/1K prompt tokens, $0.06/1K completion tokens
+                cost_estimate = (
+                    (response.usage.prompt_tokens / 1000) * 0.03 +
+                    (response.usage.completion_tokens / 1000) * 0.06
+                )
+                
+                await analytics_engine.track_token_usage(
+                    program_name=program_name,
+                    model_name=self.config['model']['name'],
+                    prompt_tokens=response.usage.prompt_tokens,
+                    completion_tokens=response.usage.completion_tokens,
+                    total_tokens=response.usage.total_tokens,
+                    user_id="unknown",
+                    cost_estimate=cost_estimate
+                )
+            
             # Cache the result if caching is enabled
             if self.cache_manager:
                 await self.cache_manager.set(cache_key, result)
@@ -496,6 +579,23 @@ class LLMProgram:
             raise LLMProgramError(f"Failed to parse LLM response as JSON: {str(e)}")
         except Exception as e:
             logger.error(f"LLM program execution failed: {str(e)}")
+            
+            # Track analytics for failed execution
+            try:
+                execution_time = time.time() - start_time
+                analytics_engine = await get_analytics_engine()
+                program_name = Path(self.program_path).stem
+                await analytics_engine.track_program_usage(
+                    program_name=program_name,
+                    execution_time_ms=int(execution_time * 1000),
+                    success=False,
+                    error_message=str(e),
+                    user_id="unknown",
+                    input_params=kwargs
+                )
+            except Exception as analytics_error:
+                logger.error(f"Failed to track analytics for failed execution: {str(analytics_error)}")
+            
             raise LLMProgramError(f"LLM program execution failed: {str(e)}")
     
     async def _execute_tool(self, tool_name: str, args: Dict[str, Any]) -> Any:

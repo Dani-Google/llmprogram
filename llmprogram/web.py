@@ -10,6 +10,7 @@ from pydantic import BaseModel, create_model
 import uvicorn
 
 from llmprogram.LLMProgram import LLMProgram
+from llmprogram.analytics import get_analytics_engine
 
 
 class ProgramInfo(BaseModel):
@@ -29,6 +30,48 @@ class ProgramResponse(BaseModel):
     """Response model for program execution."""
     result: Dict[str, Any]
     log_id: Optional[str] = None
+
+
+class AnalyticsFilter(BaseModel):
+    """Filter parameters for analytics queries."""
+    program_name: Optional[str] = None
+    model_name: Optional[str] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+
+
+class LLMCallStats(BaseModel):
+    """Statistics for LLM calls."""
+    program_name: str
+    model_name: str
+    call_count: int
+    total_prompt_tokens: int
+    total_completion_tokens: int
+    total_tokens: int
+    avg_execution_time_ms: float
+    cache_hits: int
+    unique_users: int
+
+
+class ProgramUsageStats(BaseModel):
+    """Statistics for program usage."""
+    program_name: str
+    usage_count: int
+    successful_calls: int
+    failed_calls: int
+    avg_execution_time_ms: float
+    unique_users: int
+
+
+class TokenUsageStats(BaseModel):
+    """Statistics for token usage."""
+    program_name: str
+    model_name: str
+    total_prompt_tokens: int
+    total_completion_tokens: int
+    total_tokens: int
+    total_cost_estimate: float
+    unique_users: int
 
 
 def create_pydantic_model_from_schema(schema: Dict[str, Any], model_name: str) -> BaseModel:
@@ -95,7 +138,7 @@ def load_programs_from_directory(directory: str) -> Dict[str, LLMProgram]:
     return programs
 
 
-def create_app(programs_directory: str) -> FastAPI:
+def create_app(programs_directory: str, analytics_db_path: str = "llmprogram_analytics.duckdb") -> FastAPI:
     """Create a FastAPI app with endpoints for all programs in the directory."""
     app = FastAPI(
         title="LLM Program API",
@@ -110,8 +153,9 @@ def create_app(programs_directory: str) -> FastAPI:
         print(f"Error loading programs: {e}")
         programs = {}
     
-    # Store programs in app state
+    # Store programs and analytics engine in app state
     app.state.programs = programs
+    app.state.analytics_db_path = analytics_db_path
     
     @app.get("/")
     async def root():
@@ -176,17 +220,63 @@ def create_app(programs_directory: str) -> FastAPI:
             except Exception as e:
                 raise HTTPException(status_code=500, detail=f"Error running program: {e}")
     
+    # Analytics endpoints
+    @app.get("/analytics/llm-calls", response_model=List[LLMCallStats])
+    async def get_llm_call_stats(filter: AnalyticsFilter = None):
+        """Get LLM call statistics."""
+        try:
+            analytics_engine = await get_analytics_engine(app.state.analytics_db_path)
+            stats = analytics_engine.get_llm_call_stats(
+                program_name=filter.program_name if filter else None,
+                model_name=filter.model_name if filter else None,
+                start_date=filter.start_date if filter else None,
+                end_date=filter.end_date if filter else None
+            )
+            return [LLMCallStats(**stat) for stat in stats]
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Error getting LLM call stats: {e}")
+    
+    @app.get("/analytics/program-usage", response_model=List[ProgramUsageStats])
+    async def get_program_usage_stats(filter: AnalyticsFilter = None):
+        """Get program usage statistics."""
+        try:
+            analytics_engine = await get_analytics_engine(app.state.analytics_db_path)
+            stats = analytics_engine.get_program_usage_stats(
+                program_name=filter.program_name if filter else None,
+                start_date=filter.start_date if filter else None,
+                end_date=filter.end_date if filter else None
+            )
+            return [ProgramUsageStats(**stat) for stat in stats]
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Error getting program usage stats: {e}")
+    
+    @app.get("/analytics/token-usage", response_model=List[TokenUsageStats])
+    async def get_token_usage_stats(filter: AnalyticsFilter = None):
+        """Get token usage statistics."""
+        try:
+            analytics_engine = await get_analytics_engine(app.state.analytics_db_path)
+            stats = analytics_engine.get_token_usage_stats(
+                program_name=filter.program_name if filter else None,
+                model_name=filter.model_name if filter else None,
+                start_date=filter.start_date if filter else None,
+                end_date=filter.end_date if filter else None
+            )
+            return [TokenUsageStats(**stat) for stat in stats]
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Error getting token usage stats: {e}")
+    
     return app
 
 
 def run_server(
     programs_directory: str = "examples",
+    analytics_db_path: str = "llmprogram_analytics.duckdb",
     host: str = "127.0.0.1",
     port: int = 8000,
     reload: bool = False
 ):
     """Run the FastAPI server."""
-    app = create_app(programs_directory)
+    app = create_app(programs_directory, analytics_db_path)
     uvicorn.run(
         app,
         host=host,
@@ -204,6 +294,11 @@ if __name__ == "__main__":
         "-d",
         default="examples",
         help="Directory containing program YAML files"
+    )
+    parser.add_argument(
+        "--analytics-db",
+        default="llmprogram_analytics.duckdb",
+        help="Path to the analytics database"
     )
     parser.add_argument(
         "--host",
@@ -225,6 +320,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     run_server(
         programs_directory=args.directory,
+        analytics_db_path=args.analytics_db,
         host=args.host,
         port=args.port,
         reload=args.reload

@@ -23,6 +23,7 @@ There are many libraries and frameworks available for working with LLMs. Here’
 *   **Batch Processing:** Process multiple inputs in parallel for improved performance.
 *   **CLI for Dataset Generation:** A command-line interface to generate instruction datasets for LLM fine-tuning from your logged data.
 *   **Web Service:** Expose your programs as REST API endpoints with automatic OpenAPI documentation.
+*   **Analytics:** Comprehensive analytics tracking with DuckDB for token usage, LLM calls, program usage, and timing metrics.
 
 ## Getting Started
 
@@ -220,6 +221,32 @@ llmprogram run program.yaml --inputs inputs.json --output result.json
 *   `--output`, `-o`: Path to output file (default: stdout).
 *   `--stream`, `-s`: Stream the response.
 
+### `analytics`
+
+Show analytics data collected from LLM program executions.
+
+**Usage:**
+
+```bash
+# Show all analytics data
+llmprogram analytics
+
+# Show analytics for a specific program
+llmprogram analytics --program sentiment_analysis
+
+# Show analytics for a specific model
+llmprogram analytics --model gpt-4
+
+# Use a custom analytics database path
+llmprogram analytics --db-path /path/to/custom/analytics.duckdb
+```
+
+**Arguments:**
+
+*   `--db-path`: Path to the analytics database (default: llmprogram_analytics.duckdb).
+*   `--program`: Filter by program name.
+*   `--model`: Filter by model name.
+
 ### `generate-dataset`
 
 Generate an instruction dataset for LLM fine-tuning from a SQLite log file.
@@ -255,6 +282,9 @@ llmprogram-web --host 0.0.0.0 --port 8080
 
 # Run with auto-reload for development
 llmprogram-web --reload
+
+# Use a custom analytics database path
+llmprogram-web --analytics-db /path/to/custom/analytics.duckdb
 ```
 
 ### API Endpoints
@@ -265,12 +295,25 @@ The web service automatically generates REST endpoints for each YAML file in you
 *   `GET /programs` - List all available programs
 *   `GET /programs/{program_name}` - Get detailed information about a specific program
 *   `POST /programs/{program_name}/run` - Run a specific program
+*   `GET /analytics/llm-calls` - Get LLM call statistics
+*   `GET /analytics/program-usage` - Get program usage statistics
+*   `GET /analytics/token-usage` - Get token usage statistics
 
 For each program, the service generates:
 1. A POST endpoint at `/programs/{program_name}/run`
 2. Automatic request/response validation based on the program's input/output schemas
 3. Full OpenAPI documentation at `/docs` and `/redoc`
 4. OpenAPI specification at `/openapi.json`
+
+### Analytics Endpoints
+
+The web service includes comprehensive analytics endpoints:
+
+*   `GET /analytics/llm-calls` - Get LLM call statistics including call count, token usage, execution time, cache hits, and unique users
+*   `GET /analytics/program-usage` - Get program usage statistics including usage count, successful/failed calls, execution time, and unique users
+*   `GET /analytics/token-usage` - Get token usage statistics including prompt/completion tokens, total tokens, estimated cost, and unique users
+
+All analytics endpoints support filtering by program name, model name, and date range.
 
 ### Example Usage
 
@@ -287,6 +330,15 @@ curl http://localhost:8000/programs/sentiment_analysis
 curl -X POST http://localhost:8000/programs/sentiment_analysis/run \
   -H "Content-Type: application/json" \
   -d '{"inputs": {"text": "I love this product!"}}'
+
+# Get LLM call statistics
+curl http://localhost:8000/analytics/llm-calls
+
+# Get program usage statistics for a specific program
+curl "http://localhost:8000/analytics/program-usage?program_name=sentiment_analysis"
+
+# Get token usage statistics with filtering
+curl "http://localhost:8000/analytics/token-usage?program_name=sentiment_analysis&model_name=gpt-4"
 ```
 
 ### OpenAPI Documentation
@@ -301,6 +353,7 @@ The generated OpenAPI specification includes:
 * Request/response schemas based on your program's input/output schemas
 * Example requests and responses
 * Detailed descriptions from your program's metadata
+* Analytics endpoints with filter parameters
 
 ## Examples
 
@@ -328,6 +381,12 @@ To run the examples:
     
     # Using the CLI and saving output to a file
     poetry run llmprogram run sentiment_analysis.yaml --inputs sentiment_inputs.json --output result.json
+    
+    # View analytics data
+    poetry run llmprogram analytics
+    
+    # View analytics for a specific program
+    poetry run llmprogram analytics --program sentiment_analysis
     ```
 
 3.  Or run the web service:
@@ -340,6 +399,11 @@ To run the examples:
     curl -X POST http://localhost:8000/programs/sentiment_analysis/run \
       -H "Content-Type: application/json" \
       -d '{"inputs": {"text": "I love this product!"}}'
+      
+    # View analytics via the web API
+    curl http://localhost:8000/analytics/llm-calls
+    curl http://localhost:8000/analytics/program-usage
+    curl http://localhost:8000/analytics/token-usage
     ```
 
 Other examples:
