@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "llmprogram"
-version = "0.1.1"
+version = "0.1.2"
 description = "A Python package for creating and running LLM programs."
 authors = ["Dipankar Sarkar <me@dipankar.name>"]
 license = "MIT"
