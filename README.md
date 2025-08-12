@@ -24,6 +24,7 @@ There are many libraries and frameworks available for working with LLMs. Here’
 *   **CLI for Dataset Generation:** A command-line interface to generate instruction datasets for LLM fine-tuning from your logged data.
 *   **Web Service:** Expose your programs as REST API endpoints with automatic OpenAPI documentation.
 *   **Analytics:** Comprehensive analytics tracking with DuckDB for token usage, LLM calls, program usage, and timing metrics.
+*   **AI-Assisted YAML Generation:** Generate LLM program YAML files automatically based on natural language descriptions.
 
 ## Getting Started
 
@@ -221,6 +222,34 @@ llmprogram run program.yaml --inputs inputs.json --output result.json
 *   `--output`, `-o`: Path to output file (default: stdout).
 *   `--stream`, `-s`: Stream the response.
 
+### `generate-yaml`
+
+Generate an LLM program YAML file based on a description using an AI assistant.
+
+**Usage:**
+
+```bash
+# Generate a YAML program with a simple description
+llmprogram generate-yaml "Create a program that analyzes the sentiment of text" --output sentiment_analyzer.yaml
+
+# Generate a YAML program with examples
+llmprogram generate-yaml "Create a program that extracts key information from customer reviews" \
+  --example-input "The battery life on this phone is amazing! It lasts all day." \
+  --example-output '{"product_quality": "positive", "battery": "positive", "durability": "neutral"}' \
+  --output review_analyzer.yaml
+
+# Generate a YAML program and output to stdout
+llmprogram generate-yaml "Create a program that summarizes long texts"
+```
+
+**Arguments:**
+
+*   `description`: A detailed description of what the LLM program should do.
+*   `--example-input`: Example of the input the program will receive.
+*   `--example-output`: Example of the output the program should generate.
+*   `--output`, `-o`: Path to output YAML file (default: stdout).
+*   `--api-key`: OpenAI API key (optional, defaults to OPENAI_API_KEY env var).
+
 ### `analytics`
 
 Show analytics data collected from LLM program executions.
@@ -387,6 +416,12 @@ To run the examples:
     
     # View analytics for a specific program
     poetry run llmprogram analytics --program sentiment_analysis
+    
+    # Generate a new YAML program
+    poetry run llmprogram generate-yaml "Create a program that classifies email priority" \
+      --example-input "Subject: Urgent meeting tomorrow. Body: Please prepare the Q3 report." \
+      --example-output '{"priority": "high", "category": "work", "response_required": true}' \
+      --output email_classifier.yaml
     ```
 
 3.  Or run the web service:

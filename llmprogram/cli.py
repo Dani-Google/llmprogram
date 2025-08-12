@@ -90,6 +90,118 @@ async def run_program(program_path, inputs, output_path=None, stream=False):
         sys.exit(1)
 
 
+async def generate_yaml_program(description, example_input=None, example_output=None, 
+                               output_path=None, api_key=None):
+    """Generate a YAML program file based on user input."""
+    try:
+        # Use the built-in yaml_generator program
+        yaml_generator_path = Path(__file__).parent / "../examples/yaml_generator.yaml"
+        if not yaml_generator_path.exists():
+            # If the yaml_generator.yaml doesn't exist, create it inline
+            yaml_generator_config = {
+                "name": "yaml_generator",
+                "description": "Generates LLM program YAML files based on user descriptions",
+                "version": "1.0.0",
+                "model": {
+                    "provider": "openai",
+                    "name": "gpt-4",
+                    "temperature": 0.7,
+                    "max_tokens": 2000,
+                    "response_format": "json_object"
+                },
+                "system_prompt": """You are an expert at creating LLM program configurations in YAML format.
+Your task is to generate a complete, valid YAML configuration for an LLM program based on a user's description.
+
+The YAML should include:
+1. A descriptive name (kebab-case)
+2. A clear description
+3. Version (starting at 1.0.0)
+4. Model configuration with provider, name, temperature, max_tokens, and response_format
+5. A well-crafted system prompt that guides the LLM
+6. Input schema using JSON Schema to validate inputs
+7. Output schema using JSON Schema to validate outputs
+8. A Jinja2 template for the user prompt
+
+Guidelines:
+- Use gpt-4 or gpt-3.5-turbo as the model name
+- Temperature should be between 0.0 and 1.0 (0.7 is a good default for creative tasks)
+- max_tokens should be appropriate for the task (500-2000)
+- response_format should be "json_object" for structured outputs
+- System prompt should be detailed and specific
+- Input schema should be comprehensive but not overly complex
+- Output schema should define clear, structured responses
+- Template should effectively use the input variables
+- All fields should be properly formatted YAML
+
+Return ONLY the YAML content as a JSON object with a single "yaml_content" field containing the YAML as a string.""",
+                "input_schema": {
+                    "type": "object",
+                    "required": ["description"],
+                    "properties": {
+                        "description": {
+                            "type": "string",
+                            "description": "A detailed description of what the LLM program should do"
+                        },
+                        "example_input": {
+                            "type": "string",
+                            "description": "An example of the input the program will receive"
+                        },
+                        "example_output": {
+                            "type": "string",
+                            "description": "An example of the output the program should generate"
+                        }
+                    }
+                },
+                "output_schema": {
+                    "type": "object",
+                    "required": ["yaml_content"],
+                    "properties": {
+                        "yaml_content": {
+                            "type": "string",
+                            "description": "The generated YAML content for the LLM program"
+                        }
+                    }
+                },
+                "template": """Create an LLM program configuration based on this description:
+
+Description: {{description}}
+{% if example_input %}Example Input: {{example_input}}{% endif %}
+{% if example_output %}Example Output: {{example_output}}{% endif %}
+
+Generate a complete, valid YAML configuration following the specified format."""
+            }
+        else:
+            yaml_generator_config = str(yaml_generator_path)
+        
+        # Prepare inputs for the YAML generator
+        generator_inputs = {
+            "description": description
+        }
+        if example_input:
+            generator_inputs["example_input"] = example_input
+        if example_output:
+            generator_inputs["example_output"] = example_output
+        
+        # Run the YAML generator
+        async with LLMProgram(yaml_generator_config, api_key=api_key) as generator:
+            result = await generator(**generator_inputs)
+        
+        # Extract the YAML content
+        yaml_content = result["yaml_content"]
+        
+        # Output the YAML content
+        if output_path:
+            with open(output_path, 'w') as f:
+                f.write(yaml_content)
+            print(f"YAML program generated and saved to {output_path}")
+        else:
+            print(yaml_content)
+            
+    except Exception as e:
+        print(f"Error generating YAML program: {str(e)}", file=sys.stderr)
+        sys.exit(1)
+
+
 async def show_analytics(analytics_db_path, program_name=None, model_name=None):
     """Show analytics data."""
     try:
@@ -167,6 +279,14 @@ def main():
     parser_run.add_argument('--stream', '-s', action='store_true', help='Stream the response.')
     parser_run.add_argument('--input-json', help='JSON string of inputs.')
 
+    # generate-yaml command
+    parser_generate_yaml = subparsers.add_parser('generate-yaml', help='Generate an LLM program YAML file based on description.')
+    parser_generate_yaml.add_argument('description', help='Description of what the LLM program should do.')
+    parser_generate_yaml.add_argument('--example-input', help='Example of the input the program will receive.')
+    parser_generate_yaml.add_argument('--example-output', help='Example of the output the program should generate.')
+    parser_generate_yaml.add_argument('--output', '-o', help='Path to output YAML file (default: stdout).')
+    parser_generate_yaml.add_argument('--api-key', help='OpenAI API key (optional, defaults to OPENAI_API_KEY env var).')
+
     # analytics command
     parser_analytics = subparsers.add_parser('analytics', help='Show analytics data.')
     parser_analytics.add_argument('--db-path', default='llmprogram_analytics.duckdb', help='Path to the analytics database.')
@@ -191,6 +311,15 @@ def main():
         
         # Run the program
         asyncio.run(run_program(args.program_path, inputs, args.output, args.stream))
+    elif args.command == 'generate-yaml':
+        # Generate YAML program
+        asyncio.run(generate_yaml_program(
+            args.description, 
+            args.example_input, 
+            args.example_output, 
+            args.output,
+            args.api_key
+        ))
     elif args.command == 'analytics':
         # Show analytics
         asyncio.run(show_analytics(args.db_path, args.program, args.model))

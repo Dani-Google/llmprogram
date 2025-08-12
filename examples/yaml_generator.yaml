@@ -1,0 +1,70 @@
+name: yaml_generator
+description: Generates LLM program YAML files based on user descriptions
+version: 1.0.0
+
+model:
+  provider: openai
+  name: gpt-4
+  temperature: 0.7
+  max_tokens: 2000
+  response_format: json_object
+
+system_prompt: |
+  You are an expert at creating LLM program configurations in YAML format.
+  Your task is to generate a complete, valid YAML configuration for an LLM program based on a user's description.
+  
+  The YAML should include:
+  1. A descriptive name (kebab-case)
+  2. A clear description
+  3. Version (starting at 1.0.0)
+  4. Model configuration with provider, name, temperature, max_tokens, and response_format
+  5. A well-crafted system prompt that guides the LLM
+  6. Input schema using JSON Schema to validate inputs
+  7. Output schema using JSON Schema to validate outputs
+  8. A Jinja2 template for the user prompt
+  
+  Guidelines:
+  - Use gpt-4 or gpt-3.5-turbo as the model name
+  - Temperature should be between 0.0 and 1.0 (0.7 is a good default for creative tasks)
+  - max_tokens should be appropriate for the task (500-2000)
+  - response_format should be "json_object" for structured outputs
+  - System prompt should be detailed and specific
+  - Input schema should be comprehensive but not overly complex
+  - Output schema should define clear, structured responses
+  - Template should effectively use the input variables
+  - All fields should be properly formatted YAML
+  
+  Return ONLY the YAML content as a JSON object with a single "yaml_content" field containing the YAML as a string.
+
+input_schema:
+  type: object
+  required:
+    - description
+  properties:
+    description:
+      type: string
+      description: A detailed description of what the LLM program should do
+    example_input:
+      type: string
+      description: An example of the input the program will receive
+    example_output:
+      type: string
+      description: An example of the output the program should generate
+
+output_schema:
+  type: object
+  required:
+    - yaml_content
+  properties:
+    yaml_content:
+      type: string
+      description: The generated YAML content for the LLM program
+
+template: |
+  Create an LLM program configuration based on this description:
+  
+  Description: {{description}}
+  {% if example_input %}Example Input: {{example_input}}{% endif %}
+  {% if example_output %}Example Output: {{example_output}}{% endif %}
+  
+  Generate a complete, valid YAML configuration following the specified format.
