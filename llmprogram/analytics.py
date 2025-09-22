@@ -96,9 +96,10 @@ class AnalyticsEngine:
             
             conn.close()
             self._initialized = True
-            
-            # Start the background worker
-            self._worker_task = asyncio.create_task(self._process_queue())
+
+            # Start the background worker if not already started
+            if self._worker_task is None:
+                self._worker_task = asyncio.create_task(self._process_queue())
         except Exception as e:
             logger.error(f"Failed to initialize analytics engine: {str(e)}")
             self._available = False
@@ -195,7 +196,7 @@ class AnalyticsEngine:
         if not self._available:
             return
             
-        await self._ensure_initialized()
+        self._ensure_initialized()
         event = {
             'type': 'llm_call',
             'id': f"llm_{int(time.time() * 1000000)}",
@@ -223,7 +224,7 @@ class AnalyticsEngine:
         if not self._available:
             return
             
-        await self._ensure_initialized()
+        self._ensure_initialized()
         event = {
             'type': 'program_usage',
             'id': f"prog_{int(time.time() * 1000000)}",
@@ -249,7 +250,7 @@ class AnalyticsEngine:
         if not self._available:
             return
             
-        await self._ensure_initialized()
+        self._ensure_initialized()
         event = {
             'type': 'token_usage',
             'id': f"tok_{int(time.time() * 1000000)}",
@@ -264,11 +265,11 @@ class AnalyticsEngine:
         }
         await self._queue.put(event)
     
-    def get_llm_call_stats(self, 
-                          program_name: Optional[str] = None,
-                          model_name: Optional[str] = None,
-                          start_date: Optional[str] = None,
-                          end_date: Optional[str] = None) -> List[Dict[str, Any]]:
+    async def get_llm_call_stats(self,
+                                program_name: Optional[str] = None,
+                                model_name: Optional[str] = None,
+                                start_date: Optional[str] = None,
+                                end_date: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get LLM call statistics."""
         if not self._available:
             return []
@@ -316,10 +317,10 @@ class AnalyticsEngine:
         finally:
             conn.close()
     
-    def get_program_usage_stats(self,
-                               program_name: Optional[str] = None,
-                               start_date: Optional[str] = None,
-                               end_date: Optional[str] = None) -> List[Dict[str, Any]]:
+    async def get_program_usage_stats(self,
+                                     program_name: Optional[str] = None,
+                                     start_date: Optional[str] = None,
+                                     end_date: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get program usage statistics."""
         if not self._available:
             return []
@@ -360,11 +361,11 @@ class AnalyticsEngine:
         finally:
             conn.close()
     
-    def get_token_usage_stats(self,
-                             program_name: Optional[str] = None,
-                             model_name: Optional[str] = None,
-                             start_date: Optional[str] = None,
-                             end_date: Optional[str] = None) -> List[Dict[str, Any]]:
+    async def get_token_usage_stats(self,
+                                   program_name: Optional[str] = None,
+                                   model_name: Optional[str] = None,
+                                   start_date: Optional[str] = None,
+                                   end_date: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get token usage statistics."""
         if not self._available:
             return []

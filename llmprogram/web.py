@@ -5,7 +5,7 @@ import yaml
 import json
 from pathlib import Path
 from typing import Dict, Any, List, Optional
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Query, Depends
 from pydantic import BaseModel, create_model
 import uvicorn
 
@@ -156,6 +156,15 @@ def create_app(programs_directory: str, analytics_db_path: str = "llmprogram_ana
     # Store programs and analytics engine in app state
     app.state.programs = programs
     app.state.analytics_db_path = analytics_db_path
+
+    @app.on_event("shutdown")
+    async def shutdown_event():
+        """Cleanup resources on app shutdown."""
+        for program in programs.values():
+            try:
+                await program.__aexit__(None, None, None)
+            except Exception:
+                pass
     
     @app.get("/")
     async def root():
@@ -196,70 +205,81 @@ def create_app(programs_directory: str, analytics_db_path: str = "llmprogram_ana
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Error getting program info: {e}")
     
-    # Create endpoints for each program
-    for program_name, program in programs.items():
-        # Create endpoint for this program
-        @app.post(f"/programs/{program_name}/run", 
-                  response_model=ProgramResponse,
-                  name=f"run_{program_name}",
-                  description=f"Run the {program_name} program")
-        async def run_program(
-            program_name: str = program_name,  # Capture the program_name in closure
-            request: ProgramRequest = None
-        ):
-            if program_name not in programs:
-                raise HTTPException(status_code=404, detail="Program not found")
-                
-            program = programs[program_name]
-            inputs = request.inputs if request else {}
-            
-            try:
-                # Run the program
-                result = await program(**inputs)
-                return ProgramResponse(result=result)
-            except Exception as e:
-                raise HTTPException(status_code=500, detail=f"Error running program: {e}")
+    # Create a generic endpoint that handles all programs
+    @app.post("/programs/{program_name}/run",
+              response_model=ProgramResponse,
+              description="Run a specific program")
+    async def run_program(
+        program_name: str,
+        request: ProgramRequest
+    ):
+        if program_name not in programs:
+            raise HTTPException(status_code=404, detail="Program not found")
+
+        program = programs[program_name]
+        inputs = request.inputs if request else {}
+
+        try:
+            # Run the program
+            result = await program(**inputs)
+            return ProgramResponse(result=result)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Error running program: {e}")
     
     # Analytics endpoints
     @app.get("/analytics/llm-calls", response_model=List[LLMCallStats])
-    async def get_llm_call_stats(filter: AnalyticsFilter = None):
+    async def get_llm_call_stats(
+        program_name: Optional[str] = Query(None),
+        model_name: Optional[str] = Query(None),
+        start_date: Optional[str] = Query(None),
+        end_date: Optional[str] = Query(None)
+    ):
         """Get LLM call statistics."""
         try:
             analytics_engine = await get_analytics_engine(app.state.analytics_db_path)
-            stats = analytics_engine.get_llm_call_stats(
-                program_name=filter.program_name if filter else None,
-                model_name=filter.model_name if filter else None,
-                start_date=filter.start_date if filter else None,
-                end_date=filter.end_date if filter else None
+            stats = await analytics_engine.get_llm_call_stats(
+                program_name=program_name,
+                model_name=model_name,
+                start_date=start_date,
+                end_date=end_date
             )
             return [LLMCallStats(**stat) for stat in stats]
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Error getting LLM call stats: {e}")
-    
+
     @app.get("/analytics/program-usage", response_model=List[ProgramUsageStats])
-    async def get_program_usage_stats(filter: AnalyticsFilter = None):
+    async def get_program_usage_stats(
+        program_name: Optional[str] = Query(None),
+        start_date: Optional[str] = Query(None),
+        end_date: Optional[str] = Query(None)
+    ):
         """Get program usage statistics."""
         try:
             analytics_engine = await get_analytics_engine(app.state.analytics_db_path)
-            stats = analytics_engine.get_program_usage_stats(
-                program_name=filter.program_name if filter else None,
-                start_date=filter.start_date if filter else None,
-                end_date=filter.end_date if filter else None
+            stats = await analytics_engine.get_program_usage_stats(
+                program_name=program_name,
+                start_date=start_date,
+                end_date=end_date
             )
             return [ProgramUsageStats(**stat) for stat in stats]
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Error getting program usage stats: {e}")
-    
+
     @app.get("/analytics/token-usage", response_model=List[TokenUsageStats])
-    async def get_token_usage_stats(filter: AnalyticsFilter = None):
+    async def get_token_usage_stats(
+        program_name: Optional[str] = Query(None),
+        model_name: Optional[str] = Query(None),
+        start_date: Optional[str] = Query(None),
+        end_date: Optional[str] = Query(None)
+    ):
         """Get token usage statistics."""
         try:
             analytics_engine = await get_analytics_engine(app.state.analytics_db_path)
-            stats = analytics_engine.get_token_usage_stats(
-                program_name=filter.program_name if filter else None,
-                model_name=filter.model_name if filter else None,
-                start_date=filter.start_date if filter else None,
-                end_date=filter.end_date if filter else None
+            stats = await analytics_engine.get_token_usage_stats(
+                program_name=program_name,
+                model_name=model_name,
+                start_date=start_date,
+                end_date=end_date
             )
             return [TokenUsageStats(**stat) for stat in stats]
         except Exception as e:

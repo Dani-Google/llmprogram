@@ -7,9 +7,8 @@ from typing import Any, Dict, Optional, AsyncGenerator, Union, List
 from pathlib import Path
 from openai import AsyncOpenAI
 from jinja2 import Template
-from jsonschema import validate, ValidationError
+from jsonschema import validate, ValidationError as JsonSchemaValidationError
 import hashlib
-import json
 from redis.asyncio import Redis
 from datetime import timedelta
 from functools import lru_cache
@@ -139,7 +138,7 @@ class LLMProgramError(Exception):
     """Base exception for LLM program errors."""
     pass
 
-class ValidationError(LLMProgramError):
+class LLMValidationError(LLMProgramError):
     """Exception raised for validation errors."""
     pass
 
@@ -162,16 +161,25 @@ class RedisCacheManager:
         if not self._initialized:
             try:
                 self._redis = Redis.from_url(self.redis_url)
+                # Test the connection
+                await self._redis.ping()
                 self._initialized = True
                 logger.info("Redis connection established")
             except Exception as e:
-                logger.error(f"Failed to connect to Redis: {str(e)}")
-                raise LLMProgramError(f"Redis connection failed: {str(e)}")
+                logger.warning(f"Failed to connect to Redis: {str(e)}. Continuing without Redis cache.")
+                self._redis = None
+                self._initialized = False
     
-    def _generate_cache_key(self, prompt: str, **kwargs) -> str:
-        """Generate a unique cache key based on the prompt and parameters."""
+    def _generate_cache_key(self, prompt: str, model_config: Dict[str, Any], **kwargs) -> str:
+        """Generate a unique cache key based on the prompt, model config, and parameters."""
         cache_data = {
             'prompt': prompt,
+            'model': {
+                'name': model_config.get('name'),
+                'temperature': model_config.get('temperature'),
+                'max_tokens': model_config.get('max_tokens'),
+                'response_format': model_config.get('response_format')
+            },
             'params': kwargs
         }
         return f"llm_cache:{hashlib.md5(json.dumps(cache_data, sort_keys=True).encode()).hexdigest()}"
@@ -179,18 +187,24 @@ class RedisCacheManager:
     async def get(self, key: str) -> Optional[Dict[str, Any]]:
         """Retrieve a cached response from Redis."""
         await self._ensure_connection()
+        if not self._redis:
+            return None
+
         try:
             cached_data = await self._redis.get(key)
             if cached_data:
                 return json.loads(cached_data)
             return None
         except Exception as e:
-            logger.error(f"Failed to retrieve from Redis cache: {str(e)}")
+            logger.warning(f"Failed to retrieve from Redis cache: {str(e)}")
             return None
     
     async def set(self, key: str, value: Dict[str, Any]) -> None:
         """Store a response in Redis cache."""
         await self._ensure_connection()
+        if not self._redis:
+            return
+
         try:
             await self._redis.set(
                 key,
@@ -198,18 +212,21 @@ class RedisCacheManager:
                 ex=self.ttl
             )
         except Exception as e:
-            logger.error(f"Failed to store in Redis cache: {str(e)}")
+            logger.warning(f"Failed to store in Redis cache: {str(e)}")
     
     async def clear(self, pattern: str = "llm_cache:*") -> None:
         """Clear cache entries matching the pattern."""
         await self._ensure_connection()
+        if not self._redis:
+            return
+
         try:
             keys = await self._redis.keys(pattern)
             if keys:
                 await self._redis.delete(*keys)
-                logger.info(f"Cleared {len(keys)} cache entries")
+                logger.info(f"Cleared {len(keys)} Redis cache entries")
         except Exception as e:
-            logger.error(f"Failed to clear Redis cache: {str(e)}")
+            logger.warning(f"Failed to clear Redis cache: {str(e)}")
     
     async def close(self):
         """Close Redis connection."""
@@ -260,6 +277,7 @@ class LLMProgram:
         self.logger = SQLiteLogger(program_path, db_path)
         self.version = self.config.get('version', '1.0.0')
         self.tools = tools or []
+        self._cache_lock = asyncio.Lock()  # For thread-safe cache operations
     
     async def __aenter__(self):
         """Async context manager entry."""
@@ -290,15 +308,15 @@ class LLMProgram:
         """Validate input data against the input schema."""
         try:
             validate(instance=input_data, schema=self.config['input_schema'])
-        except ValidationError as e:
-            raise ValidationError(f"Input validation failed: {str(e)}")
+        except JsonSchemaValidationError as e:
+            raise LLMValidationError(f"Input validation failed: {str(e)}")
     
     def _validate_output(self, output_data: Dict[str, Any]) -> None:
         """Validate output data against the output schema."""
         try:
             validate(instance=output_data, schema=self.config['output_schema'])
-        except ValidationError as e:
-            raise ValidationError(f"Output validation failed: {str(e)}")
+        except JsonSchemaValidationError as e:
+            raise LLMValidationError(f"Output validation failed: {str(e)}")
     
     def _update_metrics(self, response: Any, execution_time: float) -> None:
         """Update program metrics with the latest execution data."""
@@ -315,16 +333,143 @@ class LLMProgram:
             cost_per_1k_tokens = 0.002  # Example rate
             self.metrics['total_cost'] += (response.usage.total_tokens / 1000) * cost_per_1k_tokens
     
-    def _clean_local_cache(self):
+    def _generate_cache_key(self, user_prompt: str, **kwargs) -> Optional[str]:
+        """Generate cache key if caching is enabled."""
+        if not self.cache_manager:
+            return None
+        return self.cache_manager._generate_cache_key(
+            user_prompt,
+            self.config['model'],
+            **kwargs
+        )
+
+    async def _clean_local_cache(self):
         """Clean expired entries from local cache."""
-        current_time = time.time()
-        expired_keys = [
-            k for k, t in self._local_cache_timestamps.items()
-            if current_time - t > self._local_cache_ttl
-        ]
-        for k in expired_keys:
-            del self._local_cache[k]
-            del self._local_cache_timestamps[k]
+        if not self.cache_manager:
+            return
+
+        async with self._cache_lock:
+            current_time = time.time()
+            expired_keys = [
+                k for k, t in self._local_cache_timestamps.items()
+                if current_time - t > self._local_cache_ttl
+            ]
+            for k in expired_keys:
+                self._local_cache.pop(k, None)
+                self._local_cache_timestamps.pop(k, None)
+
+            if expired_keys:
+                logger.debug(f"Cleaned {len(expired_keys)} expired cache entries")
+
+    async def _check_local_cache(self, cache_key: str, start_time: float, kwargs: Dict[str, Any], user_prompt: str) -> Optional[Dict[str, Any]]:
+        """Check local cache and return result if found."""
+        if not cache_key or not self.cache_manager:
+            return None
+
+        async with self._cache_lock:
+            if cache_key in self._local_cache:
+                if time.time() - self._local_cache_timestamps[cache_key] <= self._local_cache_ttl:
+                    self.metrics['cache_hits'] += 1
+                    logger.info(f"Local cache hit for program {self.program_path}")
+                    result = self._local_cache[cache_key]
+
+                    # Log the cached execution
+                    execution_time = time.time() - start_time
+                    await self.logger.log_execution(
+                        function_input=kwargs,
+                        function_output=result,
+                        llm_input=user_prompt,
+                        llm_output=json.dumps(result),
+                        function_version=self.version,
+                        response_metadata={'cache_hit': True, 'cache_source': 'local'},
+                        execution_time=execution_time
+                    )
+
+                    # Track analytics for cache hit
+                    await self._track_cache_hit_analytics(start_time, kwargs)
+                    return result
+                else:
+                    # Remove expired entry
+                    self._local_cache.pop(cache_key, None)
+                    self._local_cache_timestamps.pop(cache_key, None)
+
+        return None
+
+    async def _check_redis_cache(self, cache_key: str, start_time: float, kwargs: Dict[str, Any], user_prompt: str) -> Optional[Dict[str, Any]]:
+        """Check Redis cache and return result if found."""
+        if not cache_key or not self.cache_manager:
+            return None
+
+        try:
+            cached_response = await self.cache_manager.get(cache_key)
+            if cached_response:
+                self.metrics['cache_hits'] += 1
+                logger.info(f"Redis cache hit for program {self.program_path}")
+
+                # Update local cache
+                async with self._cache_lock:
+                    self._local_cache[cache_key] = cached_response
+                    self._local_cache_timestamps[cache_key] = time.time()
+
+                # Log the cached execution
+                execution_time = time.time() - start_time
+                await self.logger.log_execution(
+                    function_input=kwargs,
+                    function_output=cached_response,
+                    llm_input=user_prompt,
+                    llm_output=json.dumps(cached_response),
+                    function_version=self.version,
+                    response_metadata={'cache_hit': True, 'cache_source': 'redis'},
+                    execution_time=execution_time
+                )
+
+                # Track analytics for cache hit
+                await self._track_cache_hit_analytics(start_time, kwargs)
+                return cached_response
+
+        except Exception as e:
+            logger.warning(f"Redis cache check failed, continuing without cache: {str(e)}")
+
+        return None
+
+    async def _track_cache_hit_analytics(self, start_time: float, kwargs: Dict[str, Any]):
+        """Track analytics for cache hits."""
+        try:
+            execution_time = time.time() - start_time
+            analytics_engine = await get_analytics_engine()
+            program_name = Path(self.program_path).stem
+            await analytics_engine.track_llm_call(
+                program_name=program_name,
+                model_name=self.config['model']['name'],
+                execution_time_ms=int(execution_time * 1000),
+                cache_hit=True,
+                user_id="unknown"
+            )
+            await analytics_engine.track_program_usage(
+                program_name=program_name,
+                execution_time_ms=int(execution_time * 1000),
+                success=True,
+                user_id="unknown",
+                input_params=kwargs
+            )
+        except Exception as e:
+            logger.error(f"Failed to track cache hit analytics: {str(e)}")
+
+    async def _store_in_cache(self, cache_key: str, result: Dict[str, Any]):
+        """Store result in both Redis and local cache."""
+        if not cache_key or not self.cache_manager:
+            return
+
+        # Store in Redis (with error handling)
+        try:
+            await self.cache_manager.set(cache_key, result)
+        except Exception as e:
+            logger.warning(f"Failed to store in Redis cache: {str(e)}")
+
+        # Store in local cache
+        async with self._cache_lock:
+            self._local_cache[cache_key] = result
+            self._local_cache_timestamps[cache_key] = time.time()
 
     async def batch_process(self, inputs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Process multiple inputs in parallel."""
@@ -332,7 +477,7 @@ class LLMProgram:
             return await self.__call__(**input_data)
 
         # Clean local cache before processing
-        self._clean_local_cache()
+        await self._clean_local_cache()
 
         # Process inputs in parallel
         tasks = [process_single(input_data) for input_data in inputs]
@@ -350,85 +495,19 @@ class LLMProgram:
             # Render the template
             user_prompt = self._render_template(**kwargs)
             
+            # Generate cache key and clean local cache
+            await self._clean_local_cache()
+            cache_key = self._generate_cache_key(user_prompt, **kwargs)
+
             # Check local cache first
-            cache_key = self.cache_manager._generate_cache_key(user_prompt, **kwargs) if self.cache_manager else None
-            if cache_key and cache_key in self._local_cache:
-                if time.time() - self._local_cache_timestamps[cache_key] <= self._local_cache_ttl:
-                    self.metrics['cache_hits'] += 1
-                    logger.info(f"Local cache hit for program {self.program_path}")
-                    result = self._local_cache[cache_key]
-                    # Log the cached execution
-                    execution_time = time.time() - start_time
-                    await self.logger.log_execution(
-                        function_input=kwargs,
-                        function_output=result,
-                        llm_input=user_prompt,
-                        llm_output=json.dumps(result),
-                        function_version=self.version,
-                        response_metadata={'cache_hit': True, 'cache_source': 'local'},
-                        execution_time=execution_time
-                    )
-                    
-                    # Track analytics for cache hit
-                    analytics_engine = await get_analytics_engine()
-                    program_name = Path(self.program_path).stem
-                    await analytics_engine.track_llm_call(
-                        program_name=program_name,
-                        model_name=self.config['model']['name'],
-                        execution_time_ms=int(execution_time * 1000),
-                        cache_hit=True,
-                        user_id="unknown"
-                    )
-                    await analytics_engine.track_program_usage(
-                        program_name=program_name,
-                        execution_time_ms=int(execution_time * 1000),
-                        success=True,
-                        user_id="unknown",
-                        input_params=kwargs
-                    )
-                    
-                    return result
-            
+            cached_result = await self._check_local_cache(cache_key, start_time, kwargs, user_prompt)
+            if cached_result is not None:
+                return cached_result
+
             # Check Redis cache if enabled
-            if self.cache_manager:
-                cached_response = await self.cache_manager.get(cache_key)
-                if cached_response:
-                    self.metrics['cache_hits'] += 1
-                    logger.info(f"Redis cache hit for program {self.program_path}")
-                    # Update local cache
-                    self._local_cache[cache_key] = cached_response
-                    self._local_cache_timestamps[cache_key] = time.time()
-                    # Log the cached execution
-                    execution_time = time.time() - start_time
-                    await self.logger.log_execution(
-                        function_input=kwargs,
-                        function_output=cached_response,
-                        llm_input=user_prompt,
-                        llm_output=json.dumps(cached_response),
-                        function_version=self.version,
-                        response_metadata={'cache_hit': True, 'cache_source': 'redis'},
-                        execution_time=execution_time
-                    )
-                    
-                    # Track analytics for cache hit
-                    analytics_engine = await get_analytics_engine()
-                    program_name = Path(self.program_path).stem
-                    await analytics_engine.track_llm_call(
-                        program_name=program_name,
-                        model_name=self.config['model']['name'],
-                        execution_time_ms=int(execution_time * 1000),
-                        cache_hit=True,
-                        user_id="unknown"
-                    )
-                    await analytics_engine.track_program_usage(
-                        program_name=program_name,
-                        execution_time_ms=int(execution_time * 1000),
-                        success=True,
-                        user_id="unknown",
-                        input_params=kwargs
-                    )
-                    
-                    return cached_response
+            cached_result = await self._check_redis_cache(cache_key, start_time, kwargs, user_prompt)
+            if cached_result is not None:
+                return cached_result
             
             # Prepare messages and tools for API call
             messages = [
@@ -551,11 +630,7 @@ class LLMProgram:
                 )
             
             # Cache the result if caching is enabled
-            if self.cache_manager:
-                await self.cache_manager.set(cache_key, result)
-                # Update local cache
-                self._local_cache[cache_key] = result
-                self._local_cache_timestamps[cache_key] = time.time()
+            await self._store_in_cache(cache_key, result)
             
             # Log the execution
             log_id = await self.logger.log_execution(
@@ -729,27 +804,35 @@ class LLMProgram:
     
     async def clear_cache(self, pattern: str = "llm_cache:*") -> None:
         """Clear cache entries matching the pattern."""
+        # Clear Redis cache
         if self.cache_manager:
-            await self.cache_manager.clear(pattern)
-        # Clear local cache
-        self._local_cache.clear()
-        self._local_cache_timestamps.clear()
+            try:
+                await self.cache_manager.clear(pattern)
+            except Exception as e:
+                logger.warning(f"Failed to clear Redis cache: {str(e)}")
+
+        # Clear local cache with lock
+        async with self._cache_lock:
+            self._local_cache.clear()
+            self._local_cache_timestamps.clear()
+            logger.info("Local cache cleared")
 
     def __del__(self):
-        """Cleanup thread pool on object destruction."""
-        if hasattr(self, '_thread_pool'):
-            self._thread_pool.shutdown(wait=False)
-        # Ensure client is closed
-        if hasattr(self, 'client'):
-            try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    asyncio.create_task(self.client.close())
-                else:
-                    loop.run_until_complete(self.client.close())
-            except RuntimeError:
-                # No event loop available, can't clean up async resources
-                pass
+        """Cleanup resources on object destruction."""
+        try:
+            # Cleanup thread pool
+            if hasattr(self, '_thread_pool'):
+                self._thread_pool.shutdown(wait=False)
+
+            # Clear local cache
+            if hasattr(self, '_local_cache'):
+                self._local_cache.clear()
+            if hasattr(self, '_local_cache_timestamps'):
+                self._local_cache_timestamps.clear()
+
+        except Exception:
+            # Ignore errors during cleanup
+            pass
 
 async def load_program(program_name: str) -> LLMProgram:
     """Load an LLM program by name.
