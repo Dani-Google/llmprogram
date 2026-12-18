@@ -2,7 +2,6 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Any, Optional
 
 import uvicorn
@@ -11,6 +10,7 @@ from pydantic import BaseModel, create_model
 
 from llmprogram.analytics import get_analytics_engine
 from llmprogram.LLMProgram import LLMProgram
+from llmprogram.program_files import program_files
 
 
 class ProgramInfo(BaseModel):
@@ -123,26 +123,11 @@ def create_pydantic_model_from_schema(schema: dict[str, Any], model_name: str) -
 def load_programs_from_directory(directory: str) -> dict[str, LLMProgram]:
     """Load all LLM programs from a directory of YAML files."""
     programs = {}
-    dir_path = Path(directory)
-
-    if not dir_path.exists():
-        raise ValueError(f"Directory {directory} does not exist")
-
-    for yaml_file in dir_path.glob("*.yaml"):
+    for path in program_files(directory):
         try:
-            program_name = yaml_file.stem  # filename without extension
-            program = LLMProgram(str(yaml_file))
-            programs[program_name] = program
+            programs[path.stem] = LLMProgram(str(path))
         except Exception as e:
-            print(f"Warning: Could not load program from {yaml_file}: {e}")
-
-    for yml_file in dir_path.glob("*.yml"):
-        try:
-            program_name = yml_file.stem  # filename without extension
-            program = LLMProgram(str(yml_file))
-            programs[program_name] = program
-        except Exception as e:
-            print(f"Warning: Could not load program from {yml_file}: {e}")
+            print(f"Warning: Could not load program from {path}: {e}")
 
     return programs
 
